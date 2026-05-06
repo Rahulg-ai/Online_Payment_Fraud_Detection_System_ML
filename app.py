@@ -1,55 +1,56 @@
-from keras.models import load_model
 import numpy as np
 import pickle
-
+import os
 
 from flask import Flask, render_template, request
-import numpy as np
-import tensorflow as tf
 
 app = Flask(__name__)
 
-# Load the trained model
-model = pickle.load(open("static/model.pkl", "rb"))
+# Load trained model (look in static/ folder)
+MODEL_PATH = os.path.join(os.path.dirname(__file__), "static", "model.pkl")
+model = pickle.load(open(MODEL_PATH, "rb"))
+
+# Encoding map matching the training notebook
+TYPE_ENCODING = {
+    "CASH_OUT": 1,
+    "PAYMENT":  2,
+    "CASH_IN":  3,
+    "TRANSFER": 4,
+    "DEBIT":    5,
+}
 
 
 @app.route('/')
 def home():
-    return render_template('index.html')
+    return render_template('index.html', prediction=None, error=None)
 
 
 @app.route('/predict', methods=['POST'])
 def predict():
-    # Get input values from the form
-    type = request.form['type']
-    amount = float(request.form['amount'])
-    oldbalanceOrg = float(request.form['oldbalanceOrg'])
-    newbalanceOrig = float(request.form['newbalanceOrig'])
+    try:
+        transaction_type = request.form.get('type', '').strip()
+        amount           = float(request.form.get('amount', 0))
+        old_balance      = float(request.form.get('oldbalanceOrg', 0))
+        new_balance      = float(request.form.get('newbalanceOrig', 0))
 
-    # type.map({"CASH_OUT": 1, "PAYMENT": 2,
-    #       "CASH_IN": 3, "TRANSFER": 4,
-    #       "DEBIT": 5})
-    if type == "CASH_OUT":
-        val = 1
-    elif type == "PAYMENT":
-        val = 2
-    elif type == "CASH_IN":
-        val = 3
-    elif type == "CASH_IN":
-        val = 4
-    else:
-        val = 5
+        # Validate
+        if transaction_type not in TYPE_ENCODING:
+            raise ValueError(f"Unknown transaction type: {transaction_type}")
+        if amount < 0 or old_balance < 0 or new_balance < 0:
+            raise ValueError("Amounts cannot be negative.")
 
-    # Create input array for prediction
-    input_array = np.array([[val, amount, oldbalanceOrg, newbalanceOrig]])
+        val = TYPE_ENCODING[transaction_type]
+        input_array = np.array([[val, amount, old_balance, new_balance]])
 
-    # Make prediction using the loaded model
-    prediction = model.predict(input_array)
+        prediction = model.predict(input_array)[0]   # "Fraud" or "No Fraud"
 
-    # Extract the predicted output value
-    output = prediction[0]
+        return render_template('index.html', prediction=prediction, error=None)
 
-    return render_template('index.html', prediction=output)
+    except ValueError as e:
+        return render_template('index.html', prediction=None, error=str(e))
+    except Exception as e:
+        return render_template('index.html', prediction=None,
+                               error="An unexpected error occurred. Please try again.")
 
 
 if __name__ == '__main__':
